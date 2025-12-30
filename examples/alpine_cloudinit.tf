@@ -7,14 +7,19 @@ terraform {
 }
 
 provider "libvirt" {
-  uri = "qemu:///system"
+  uri = "qemu:///session"
 }
 
 # Base Alpine Linux cloud image stored in the default pool.
 resource "libvirt_volume" "alpine_base" {
-  name   = "alpine-3.22-base.qcow2"
-  pool   = "default"
-  format = "qcow2"
+  name = "alpine-3.22-base.qcow2"
+  pool = "default"
+
+  target = {
+    format = {
+      type = "qcow2"
+    }
+  }
 
   create = {
     content = {
@@ -27,12 +32,19 @@ resource "libvirt_volume" "alpine_base" {
 resource "libvirt_volume" "alpine_disk" {
   name     = "alpine-vm.qcow2"
   pool     = "default"
-  format   = "qcow2"
   capacity = 2147483648
 
+  target = {
+    format = {
+      type = "qcow2"
+    }
+  }
+
   backing_store = {
-    path   = libvirt_volume.alpine_base.path
-    format = "qcow2"
+    path = libvirt_volume.alpine_base.path
+    format = {
+      type = "qcow2"
+    }
   }
 }
 
@@ -48,6 +60,9 @@ resource "libvirt_cloudinit_disk" "alpine_seed" {
       expire: false
 
     ssh_pwauth: true
+
+    ssh_authorized_keys:
+      - '${public key string}'
 
     packages:
       - openssh-server
@@ -85,9 +100,10 @@ resource "libvirt_domain" "alpine" {
   name   = "alpine-vm"
   memory = 1048576
   vcpu   = 1
+  type   = "kvm"
 
   os = {
-    type    = "hvm"
+    type         = "hvm"
     type_arch    = "x86_64"
     type_machine = "q35"
   }
@@ -95,44 +111,63 @@ resource "libvirt_domain" "alpine" {
   devices = {
     disks = [
       {
+        driver = {
+          type = "qcow2"
+        }
         source = {
-          pool   = libvirt_volume.alpine_disk.pool
-          volume = libvirt_volume.alpine_disk.name
+          volume = {
+            pool   = libvirt_volume.alpine_disk.pool
+            volume = libvirt_volume.alpine_disk.name
+          }
         }
         target = {
           dev = "vda"
           bus = "virtio"
         }
+        boot_order = 1
       },
       {
         device = "cdrom"
         source = {
-          pool   = libvirt_volume.alpine_seed_volume.pool
-          volume = libvirt_volume.alpine_seed_volume.name
+          volume = {
+            pool   = libvirt_volume.alpine_seed_volume.pool
+            volume = libvirt_volume.alpine_seed_volume.name
+          }
         }
         target = {
           dev = "sda"
           bus = "sata"
         }
+        boot_order = 2
       }
     ]
 
     interfaces = [
       {
-        type  = "network"
-        model = "virtio"
+        model = {
+          type = "virtio"
+        }
         source = {
-          network = "default"
+          # use host machines existing bridge
+          bridge = {
+            bridge = "br0"
+          }
+          # use libvirtd managed network
+          # network = {
+          #   name = "default"
+          # }
         }
       }
     ]
 
-    graphics = {
-      vnc = {
-        autoport = "yes"
-        listen   = "127.0.0.1"
+    graphics = [
+      {
+        vnc = {
+          auto_port = true
+          listen    = "127.0.0.1"
+        }
       }
-    }
+    ]
   }
 
   running = true
